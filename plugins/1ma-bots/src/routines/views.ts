@@ -89,6 +89,7 @@ export function routineViews(
 
   const eventsOf = ({ id, trigger }: EventRoutine): RoutineEvents => {
     const counts = countsOn(store, id, now);
+    const byRun = new Map<string, { run: RoutineRunSummary | null; batch: number }>();
     const { signature } = trigger;
     return {
       setupUntil:
@@ -105,13 +106,20 @@ export function routineViews(
       github:
         signature.scheme === "github" ? { repo: signature.repo, events: signature.events } : null,
       recent: recentEvents(store, id, EVENTS_SHOWN).map((event) => {
-        const run = data.getRun(store, event.runId);
+        let details = byRun.get(event.runId);
+        if (details === undefined) {
+          const run = data.getRun(store, event.runId);
+          details = {
+            run: run === null ? null : runOf(run),
+            batch: eventsOfRun(store, event.runId).length,
+          };
+          byRun.set(event.runId, details);
+        }
         return {
           id: event.id,
           at: event.receivedAt,
           opened: event.status === "queued",
-          run: run === null ? null : runOf(run),
-          batch: eventsOfRun(store, event.runId).length,
+          ...details,
         };
       }),
       today: {
