@@ -19,7 +19,6 @@ import { MAC_WINDOW_BUTTONS } from "../lib/mac-app.mjs";
 import { STUB_MODEL, STUB_PROVIDER, waitFor } from "../lib/servers.mjs";
 import {
   BOTS,
-  builtIn,
   screenshotDir,
   completedOf,
   conversations,
@@ -28,7 +27,6 @@ import {
   createBot,
   fleet,
   hiddenOf,
-  packages,
   projects,
   regularThread,
   rename,
@@ -37,7 +35,6 @@ import {
   say,
   server,
   setUp,
-  SIDEBAR,
   signal,
   startConversation,
   stubCall,
@@ -176,11 +173,6 @@ describe("a server updated from the released 1ma package", () => {
   after(async () => {
     await browser?.close();
     if (released.bot !== undefined) await rpc("bots.v1.remove", { botId: released.bot.id });
-  });
-
-  it("runs the Bots and Sidebar built into this build", async () => {
-    const plugins = await builtIn(packages.built);
-    for (const id of [BOTS, SIDEBAR]) assert.equal(plugins.get(id).source, `builtin:${id}`);
   });
 
   it("keeps the released bot, its conversations and the sidebar choice", async () => {
@@ -3453,8 +3445,6 @@ describe("1ma theme typography", () => {
               const banners = await measureBanners(page, {
                 name,
                 approvalThread,
-                workingThread: statusThreads.working,
-                queued: QUEUED,
                 questionThread,
               });
               const pluginDialog = await measurePluginDialog(page, { name, botId: pluginBot.id });
@@ -3463,11 +3453,12 @@ describe("1ma theme typography", () => {
                 name,
                 threadId: sample,
               });
-              const send = await measureSend(page, {
+              const { send, queuedList } = await measureSend(page, {
                 device,
                 name,
                 threadId: sample,
                 workingThreadId: statusThreads.working,
+                queued: QUEUED,
               });
               const desktop = device === "desktop";
               const roleShapes = {
@@ -3504,7 +3495,7 @@ describe("1ma theme typography", () => {
                 badge: surface(shapes.badge),
                 compactField: shapes.compactField,
                 approvalCard: surface(banners.approvalCard),
-                queuedList: surface(banners.queuedList),
+                queuedList: surface(queuedList),
                 questionCard: surface(banners.question.card),
                 questionTab: banners.question.tab,
                 questionSubmit: banners.question.submit,

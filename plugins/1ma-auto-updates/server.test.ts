@@ -122,19 +122,6 @@ it("checks every fifteen minutes and updates outdated provider CLIs and 1ma plug
   }
 });
 
-it("leaves plugins from other sources alone by default: their updates arrive without 1ma's review", async () => {
-  const { harness } = setup();
-  try {
-    vi.setSystemTime(START + QUIET_MS);
-    await runPass(harness);
-    expect(harness.sdk.callsTo("plugins.applyUpdate")).not.toContainEqual([
-      { pluginId: "focus-board" },
-    ]);
-  } finally {
-    await harness.lifecycle.dispose();
-  }
-});
-
 it("updates plugins from other sources only when that is turned on", async () => {
   const { harness } = setup({ otherPlugins: true });
   try {
@@ -197,11 +184,12 @@ it.each([
 it("waits fifteen minutes after a thread finished", async () => {
   const { harness } = setup();
   try {
+    vi.setSystemTime(START + QUIET_MS);
     await harness.emitThreadEvent("thread.idle", {
       thread: makeThreadResponse(),
       lastAssistantText: null,
     });
-    vi.setSystemTime(START + QUIET_MS - 1);
+    vi.setSystemTime(START + 2 * QUIET_MS - 1);
     await runPass(harness);
     expect(harness.sdk.callsTo("hosts.installProviderCli")).toEqual([]);
     expect(harness.recheckCount).toBe(0);

@@ -495,6 +495,9 @@ describe("SidebarWindowedItems", () => {
 
     renderList(pendingLayoutElement);
     expect(screen.queryAllByTestId(/^real-item-/)).toHaveLength(0);
+    expect(
+      document.querySelectorAll("[data-sidebar-windowed-item]"),
+    ).toHaveLength(3);
     expect(observerInstances).toHaveLength(0);
 
     clientHeight = 500;
@@ -516,20 +519,5 @@ describe("SidebarWindowedItems", () => {
       ),
     );
     expect(screen.getAllByTestId(/^real-item-/)).toHaveLength(3);
-  });
-
-  it("mounts no rows while the scroll container has no height", () => {
-    const collapsed = document.createElement("div");
-    Object.defineProperty(collapsed, "clientHeight", {
-      configurable: true,
-      value: 0,
-    });
-
-    renderList(collapsed);
-
-    expect(screen.queryAllByTestId(/^real-item-/)).toHaveLength(0);
-    expect(
-      document.querySelectorAll("[data-sidebar-windowed-item]"),
-    ).toHaveLength(3);
   });
 });

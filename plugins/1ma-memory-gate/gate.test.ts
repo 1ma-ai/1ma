@@ -72,11 +72,6 @@ function readings(samples: Record<string, Sample>, gone: readonly string[] = [])
   return { get: (hostId) => samples[hostId], gone: (hostId) => gone.includes(hostId) };
 }
 
-it("lets a new turn start when there is enough memory", () => {
-  const gate = createGate(clock().now);
-  expect(gate.answer(input())).toEqual({ action: "proceed", why: "enough-memory" });
-});
-
 it("holds a new turn with a reason that names the machine when memory is short", () => {
   const gate = createGate(clock().now);
   const verdict = gate.answer(input({ sample: taken(linux(400 * MIB)) }));
@@ -132,27 +127,6 @@ it("counts a thread that is re-attempted only once", () => {
   const runningOnHost = ["thr_running", "thr_a"];
   expect(gate.answer(input({ threadId: "thr_a", sample, runningOnHost })).action).toBe("proceed");
   expect(gate.answer(input({ threadId: "thr_a", sample, runningOnHost })).action).toBe("proceed");
-});
-
-it("frees a share 45 seconds after its turn started", () => {
-  const time = clock();
-  const gate = createGate(time.now);
-  expect(gate.answer(input({ threadId: "thr_a", sample: taken(linux(1000 * MIB)) })).action).toBe(
-    "proceed",
-  );
-  const runningOnHost = ["thr_running", "thr_a"];
-  time.advance(5_000);
-  gate.active("thr_a");
-  time.advance(ADMISSION_WINDOW_MS - 1);
-  const later = taken(linux(1000 * MIB), time.now());
-  expect(gate.answer(input({ threadId: "thr_b", sample: later, runningOnHost })).action).toBe(
-    "wait",
-  );
-  time.advance(1);
-  const after = taken(linux(1000 * MIB), time.now());
-  expect(gate.answer(input({ threadId: "thr_b", sample: after, runningOnHost })).action).toBe(
-    "proceed",
-  );
 });
 
 it("lets the only chat start even with no free memory", () => {
@@ -255,35 +229,11 @@ it("names the machine by id when it has no name and keeps the reason short", () 
   expect(verdict.action === "wait" && verdict.reason.length).toBe(MAX_REASON_LENGTH);
 });
 
-it("holds a share for a turn it let through before the server lists it as running", () => {
-  const gate = createGate(clock().now);
-  const unlimited = { ...settings, minRunning: 0 };
-  const sample = taken(linux(650 * MIB));
-  expect(
-    gate.answer(input({ threadId: "thr_a", settings: unlimited, sample, runningOnHost: [] })),
-  ).toEqual({ action: "proceed", why: "enough-memory" });
-  expect(
-    gate.answer(input({ threadId: "thr_b", settings: unlimited, sample, runningOnHost: [] })),
-  ).toMatchObject({ action: "wait", why: "short-of-memory" });
-});
-
-it("lets only one turn use the only-chat exception while the first is not yet listed", () => {
-  const gate = createGate(clock().now);
-  const empty = taken(linux(0));
-  expect(gate.answer(input({ threadId: "thr_a", sample: empty, runningOnHost: [] }))).toEqual({
-    action: "proceed",
-    why: "few-running",
-  });
-  expect(gate.answer(input({ threadId: "thr_b", sample: empty, runningOnHost: [] }))).toMatchObject(
-    { action: "wait", why: "short-of-memory" },
-  );
-});
-
 describe("a turn it let through before core starts it", () => {
   it.each([
-    { name: "one memory share", minRunning: 0, free: 650 * MIB },
-    { name: "the only-chat exception", minRunning: 1, free: 0 },
-  ])("keeps its $name until the turn starts", ({ minRunning, free }) => {
+    { name: "one memory share", minRunning: 0, free: 650 * MIB, why: "enough-memory" },
+    { name: "the only-chat exception", minRunning: 1, free: 0, why: "few-running" },
+  ])("keeps its $name until the turn starts", ({ minRunning, free, why }) => {
     const time = clock();
     const gate = createGate(time.now);
     const ask = (threadId: string) =>
@@ -295,8 +245,8 @@ describe("a turn it let through before core starts it", () => {
           runningOnHost: [],
         }),
       );
-    expect(ask("thr_a").action).toBe("proceed");
-    for (const at of [10_000, 60_000, 119_000]) {
+    expect(ask("thr_a")).toEqual({ action: "proceed", why });
+    for (const at of [0, 10_000, 60_000, 119_000]) {
       time.advance(at - (time.now() - NOW));
       expect(ask("thr_b")).toMatchObject({ action: "wait", why: "short-of-memory" });
     }

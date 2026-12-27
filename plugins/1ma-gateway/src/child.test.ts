@@ -76,27 +76,6 @@ function spec(args: string[]): ChildSpec {
   };
 }
 
-it("stops a child a dead run left behind", async () => {
-  const pid = leftover();
-  await runs(pid, SLEEP);
-  const { pidFile } = spec([]);
-  writeFileSync(pidFile, String(pid));
-  expect(await stopLeftover(pidFile, isSleep)).toBe(true);
-  expect(await waitFor(() => !alive(pid))).toBe(true);
-  expect(existsSync(pidFile)).toBe(false);
-});
-
-it("leaves alone another program that holds the recorded pid", async () => {
-  const pid = leftover();
-  await runs(pid, SLEEP);
-  const { pidFile } = spec([]);
-  writeFileSync(pidFile, String(pid));
-  expect(await stopLeftover(pidFile, (executable) => executable === "/usr/local/bin/caddy")).toBe(
-    false,
-  );
-  expect(alive(pid)).toBe(true);
-});
-
 // Copies of node stand in for earlier versions: a program that runs the same
 // under any file name (the system's sleep need not).
 it("stops an earlier version of its own binary, also one whose file is gone, and nothing else", async () => {

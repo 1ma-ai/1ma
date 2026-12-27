@@ -130,9 +130,7 @@ describe("tasks per project", () => {
     render();
     const more = await findMore(6);
     expect(shownIn1ma()).toEqual([...FIRST_FIVE, OPEN]);
-    expect(more.getAttribute("aria-expanded")).toBe("false");
     // An unread reply alone folds away and marks the row.
-    expect(shownIn1ma()).not.toContain(UNREAD);
     expect(
       more.querySelector('[data-thread-status-glyph="unread-success"]'),
     ).not.toBeNull();

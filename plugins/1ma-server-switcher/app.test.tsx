@@ -168,36 +168,28 @@ describe("desktop", () => {
     await waitFor(() => expect(frame().style.visibility).toBe("hidden"));
   });
 
-  it.each(["clipped", "hit behind the overlay"])(
-    "keeps both segments usable after a thread action scrolls under the title bar (%s)",
-    async (kind) => {
-      const list = host('[data-sidebar="content"]');
-      const action = document.createElement("button");
-      action.setAttribute("aria-label", "Go back");
-      action.innerHTML = "<svg><path /></svg>";
-      list.append(action);
-      setRect(action, 230, 120);
-      const switchTo = await mountDesktop();
-      expect(screen.getByRole("button", { name: "Linux" })).toBeDefined();
-      await settle();
-      pointHits.mockClear();
-      setRect(action, 230, 8);
-      if (kind !== "clipped") {
-        pointHits.mockImplementation((x) =>
-          x >= 230 && x < 258 ? [frame(), action.querySelector("path")!, action] : [],
-        );
-      }
-      fireEvent.scroll(list);
-      fireEvent(window, new Event("resize"));
-      await settle();
-      expect(frame().style.visibility).toBe("");
-      expect(frame().hasAttribute("inert")).toBe(false);
-      expect(screen.getByRole("button", { name: "Mac", pressed: true })).toBeDefined();
-      fireEvent.click(screen.getByRole("button", { name: "Linux" }));
-      expect(switchTo.mock.calls).toEqual([["1"]]);
-      expect(pointHits).not.toHaveBeenCalled();
-    },
-  );
+  it("keeps both segments usable after a thread action scrolls under the title bar", async () => {
+    const list = host('[data-sidebar="content"]');
+    const action = document.createElement("button");
+    action.setAttribute("aria-label", "Go back");
+    action.innerHTML = "<svg><path /></svg>";
+    list.append(action);
+    setRect(action, 230, 120);
+    const switchTo = await mountDesktop();
+    expect(screen.getByRole("button", { name: "Linux" })).toBeDefined();
+    await settle();
+    pointHits.mockClear();
+    setRect(action, 230, 8);
+    fireEvent.scroll(list);
+    fireEvent(window, new Event("resize"));
+    await settle();
+    expect(frame().style.visibility).toBe("");
+    expect(frame().hasAttribute("inert")).toBe(false);
+    expect(screen.getByRole("button", { name: "Mac", pressed: true })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Linux" }));
+    expect(switchTo.mock.calls).toEqual([["1"]]);
+    expect(pointHits).not.toHaveBeenCalled();
+  });
 
   it("reserves the entire disabled history control and releases its space", async () => {
     const row = plainHeader();

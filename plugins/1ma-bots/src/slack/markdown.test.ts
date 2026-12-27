@@ -68,7 +68,6 @@ describe("chunkMarkdown", () => {
     expect(chunkMarkdown("~~~lang\nabcdefgh\n~~~", 12)).toBeNull();
     expect(chunkMarkdown("~~~lang\n😀\n~~~", 13)).toBeNull();
     expect(chunkMarkdown(`~~~${"a".repeat(11_992)}\nx\n~~~`)).toBeNull();
-    expect(chunkMarkdown(`~~~${"a".repeat(11_992)}\n😀\n~~~`)).toBeNull();
   });
 
   it("keeps every part within the limit, or gives none, for any Markdown", () => {

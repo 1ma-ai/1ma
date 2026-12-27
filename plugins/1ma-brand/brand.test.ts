@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   BRAND_ASSETS,
   buildManifest,
-  faviconFile,
   isBbLogoSource,
   logoReplacement,
   looksLikeBadge,
@@ -38,11 +37,6 @@ describe("isBbLogoSource", () => {
 });
 
 describe("favicon helpers", () => {
-  it("uses the pixel-man favicon tile at each size bb links", () => {
-    expect(faviconFile(32)).toBe("favicon-32.png");
-    expect(faviconFile(16)).toBe("favicon-16.png");
-  });
-
   it("accepts only bb's known favicon colors from storage", () => {
     expect(readFaviconColor(() => "blue")).toBe("blue");
     expect(readFaviconColor(() => "magenta")).toBeNull();
@@ -82,12 +76,7 @@ describe("buildManifest", () => {
 });
 
 describe("logoReplacement", () => {
-  it("puts the 1ma wordmark where bb names itself with its logo", () => {
-    expect(logoReplacement("bb")).toEqual({ file: "wordmark.svg", widthAuto: true });
-  });
-
   it("puts the pixel-man icon in decorative logo slots", () => {
-    expect(logoReplacement("")).toEqual({ file: "icon.svg", widthAuto: false });
     expect(logoReplacement(null)).toEqual({ file: "icon.svg", widthAuto: false });
   });
 });

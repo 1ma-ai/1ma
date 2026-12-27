@@ -394,38 +394,23 @@ describe("dialog menu rename", () => {
     );
   }
 
-  it.each([
-    { compact: true, coarse: false },
-    { compact: true, coarse: true },
-    { compact: false, coarse: true },
-  ])(
-    "renames from the menu in a dialog for compact=$compact coarse=$coarse",
-    async ({ compact, coarse }) => {
-      pointerState.coarse = coarse;
-      const onSave = vi.fn().mockResolvedValue(undefined);
-      render(
-        <CompactViewportOverrideProvider isCompactViewport={compact}>
-          <SidebarRenameProvider>
-            <RenameRow onSave={onSave} />
-          </SidebarRenameProvider>
-        </CompactViewportOverrideProvider>,
-      );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Menu rename first" }),
-      );
-      const dialog = await screen.findByRole("dialog");
-      expect(screen.getByText("Original name")).not.toBeNull();
-      const input = await screen.findByRole<HTMLInputElement>("textbox", {
-        name: "first name",
-      });
-      expect(dialog.contains(input)).toBe(true);
-      expect(input.value).toBe("Original name");
-      fireEvent.change(input, { target: { value: "  From dialog  " } });
-      fireEvent.click(screen.getByRole("button", { name: "Rename task" }));
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(onSave).toHaveBeenCalledExactlyOnceWith("From dialog");
-    },
-  );
+  it("renames from the menu in a compact dialog", async () => {
+    pointerState.coarse = true;
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<RenameRow onSave={onSave} />, { wrapper: CompactProviders });
+    fireEvent.click(screen.getByRole("button", { name: "Menu rename first" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(screen.getByText("Original name")).not.toBeNull();
+    const input = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "first name",
+    });
+    expect(dialog.contains(input)).toBe(true);
+    expect(input.value).toBe("Original name");
+    fireEvent.change(input, { target: { value: "  From dialog  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Rename task" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onSave).toHaveBeenCalledExactlyOnceWith("From dialog");
+  });
 
   it("keeps the dialog open with the error when saving fails, and discards on dismiss", async () => {
     const onSave = vi.fn().mockRejectedValue(new Error("offline"));

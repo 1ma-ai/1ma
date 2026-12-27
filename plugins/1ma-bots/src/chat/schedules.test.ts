@@ -544,6 +544,7 @@ describe("the result of a schedule asked for in a chat", () => {
     const { id } = (await t.request("thr_1", daily()))!.routine;
     t.state.paused = true;
     const run = await t.runNext(id, "News");
+    expect(t.delivered).toEqual([]);
     t.answers.set(run, "A private answer");
     t.state.paused = false;
     await t.chats.deliver();
@@ -742,17 +743,5 @@ describe("the result of a schedule asked for in a chat", () => {
     t.state.deliver = goes;
     await t.chats.deliver();
     expect(t.delivered.map((each) => each.text)).toEqual(["First"]);
-  });
-
-  it("waits while the chats are paused", async () => {
-    const t = setup();
-    t.says("thr_1", {});
-    const { id } = (await t.request("thr_1", daily()))!.routine;
-    t.state.paused = true;
-    await t.runNext(id, "News");
-    expect(t.delivered).toEqual([]);
-    t.state.paused = false;
-    await t.chats.deliver();
-    expect(t.delivered).toHaveLength(1);
   });
 });

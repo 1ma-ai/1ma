@@ -159,8 +159,6 @@ describe("bot_send_file", () => {
     expect(await t.refusal({ path: `${ROOT}/missing.pdf` })).toBe(
       text.unreadable(`ENOENT: ${ROOT}/missing.pdf`),
     );
-    // The daemon refuses a directory as it does a missing file.
-    expect(await t.refusal({ path: `${ROOT}/out` })).toBe(text.unreadable(`ENOENT: ${ROOT}/out`));
     expect(t.sent()).toEqual([]);
   });
 

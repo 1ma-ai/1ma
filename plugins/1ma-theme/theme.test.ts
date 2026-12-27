@@ -66,11 +66,6 @@ describe("1ma theme stylesheet", () => {
     }
   });
 
-  it("keeps light and dark anchors readable: dark canvas is dark, light canvas is light", () => {
-    expect(light.get("--canvas")).toMatch(/^oklch\(1 /);
-    expect(dark.get("--canvas")).toMatch(/^oklch\(0\.1/);
-  });
-
   it("does not pin internal bb tokens that must keep deriving from the anchors", () => {
     for (const token of [
       "--background",

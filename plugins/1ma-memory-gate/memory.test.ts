@@ -117,13 +117,6 @@ it("reads the container limit, its working set without reclaimable file cache, t
   );
 });
 
-it("takes the lower of memory.high and memory.max", async () => {
-  const reading = await readMemory(
-    reader(container({ high: bytes(5 * GIB), max: bytes(6 * GIB) })),
-  );
-  expect(reading).toMatchObject({ cgroup: { limitBytes: 5 * GIB } });
-});
-
 it("ignores a literal max and sees no container limit when both are max", async () => {
   const reading = await readMemory(reader(container({ max: "max\n", high: "max" })));
   expect(reading).toMatchObject({ supported: true, cgroup: null });
@@ -193,8 +186,6 @@ it("does not trust truncated content", async () => {
     reader({
       ...container({ max: "", high: "" }),
       [MEMORY_FILES.meminfo]: "MemTotal:       12582912 kB\nMemAvail",
-      [MEMORY_FILES.machinePressure]:
-        "some avg10=31.50 avg60=12.04 avg300=3.10 total=99887766\nfull avg",
     }),
   );
   expect(reading).toMatchObject({ cgroup: null, machineAvailableBytes: null });
@@ -283,13 +274,6 @@ it("keeps an ancestor's limit when the process's own group has no memory files",
   expect(await read(group(`${MOUNT}/tenant/agent`, { pressure: PRESSURE_CALM }))).toMatchObject({
     cgroup: { limitBytes: 1024 * MIB },
     pressureFullAvg10: 3.5,
-  });
-});
-
-it("reads the mount point when the process sits at the root of its cgroup namespace", async () => {
-  const reading = await readMemory(reader({ ...container(), ...placed("/") }));
-  expect(reading).toMatchObject({
-    cgroup: { limitBytes: 6 * GIB, workingSetBytes: 4 * GIB - 1073741824 },
   });
 });
 

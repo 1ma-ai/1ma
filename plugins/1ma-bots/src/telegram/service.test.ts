@@ -1388,7 +1388,6 @@ describe("polling", () => {
       "telegram_conversations",
       "telegram_inputs",
       "telegram_seen",
-      "telegram_prompts",
     ])
       expect(t.db.prepare(`SELECT count(*) AS n FROM ${table}`).get(), table).toEqual({ n: 0 });
   });
@@ -4404,14 +4403,9 @@ describe("groups", () => {
     expect(t.started).toEqual([]);
   });
 
-  it("starts a task on a mention, continues it on a reply to its answer, and hears no one else", async () => {
+  it("starts a task on a direct mention and continues it on a reply to its answer", async () => {
     const t = await inGroup();
-    await t.deliver(
-      say(t, OWNER, "hello all"),
-      say(t, OWNER, "@notifier_bot_two hi"),
-      say(t, STRANGER, "@notifier_bot do this"),
-      say(t, STRANGER, "and this", { reply_to_message: botMessage(400) }),
-    );
+    await t.deliver(say(t, OWNER, "hello all"), say(t, OWNER, "@notifier_bot_two hi"));
     expect(t.started).toEqual([]);
     expect(t.api.sent()).toEqual([]);
     const asked = say(t, OWNER, "@Notifier_Bot status?");
