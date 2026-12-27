@@ -625,9 +625,10 @@ export default function botsPlugin(
   // first done one when all are done.
   const mainThreads = async (
     botIds: readonly string[],
-    reads: Reads = new Set(),
+    reading: Reads | "display" = new Set(),
     maxPages = Infinity,
   ) => {
+    const reads = reading === "display" ? new Set<string>() : reading;
     for (const botId of botIds) reads.add(tags.conversations(botId));
     const mains = new Map<string, { threadId: string; open: boolean }>();
     let unread = botIds.map((botId) => ({ botId, after: null as Cursor | null }));
@@ -644,11 +645,19 @@ export default function botsPlugin(
         read.flatMap((page) => page.threads.map((t) => t.threadId)),
         reads,
       );
-      const branches = await branchesOf([...rows.keys()], reads);
-      const tops = new Set(
-        [...rows.keys()].filter((id) => branches.get(id)?.threadIds.length === 1),
-      );
-      const members = store.members([...tops]);
+      const shownIds = [...rows.keys()];
+      let tops;
+      let members;
+      // Only the sidebar can use the parents as of the list. An assignment
+      // may have disappeared while we waited for it.
+      if (reading === "display" && [...rows.values()].every((row) => row.parentThreadId === null)) {
+        members = membersIn(shownIds, reads);
+        tops = members;
+      } else {
+        const branches = await branchesOf(shownIds, reads);
+        tops = new Set(shownIds.filter((id) => branches.get(id)?.threadIds.length === 1));
+        members = store.members([...tops]);
+      }
       const topsOf = new Map(
         read.map(({ botId, threads }) => [
           botId,
@@ -2735,7 +2744,7 @@ export default function botsPlugin(
       return { ok: true as const };
     },
     "bots.v2.mains": async ({ keys }) => {
-      const mains = await mainThreads(keys);
+      const mains = await mainThreads(keys, "display");
       return Object.fromEntries(
         keys.map((key) => {
           const main = mains.get(key);
