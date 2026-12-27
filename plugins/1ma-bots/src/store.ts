@@ -539,7 +539,12 @@ export class BotStore {
 
   // Which order of the bot's conversations this is; every change of it counts.
   orderRevision(botId: string): number {
-    return this.row(botId)?.order_revision ?? 0;
+    const row = this.db
+      .prepare<[string, string], Pick<BotRow, "order_revision">>(
+        "SELECT order_revision FROM bots WHERE owner_id = ? AND id = ?",
+      )
+      .get(this.owner, botId);
+    return row?.order_revision ?? 0;
   }
 
   private noteOrder(botId: string): void {
