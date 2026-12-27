@@ -530,7 +530,8 @@ export default function botsPlugin(
 
   // Everything shown under each of these conversations in its bot's tree: the
   // same branches as branchOf, walked down.
-  const treesBelow = async (threadIds: readonly string[], reads: Reads = new Set()) => {
+  const treesBelow = async (threadIds: readonly string[], decisionReads?: Reads) => {
+    const reads = decisionReads ?? new Set<string>();
     const trees = [];
     for (const page of pages(threadIds))
       trees.push(
@@ -540,6 +541,7 @@ export default function botsPlugin(
     for (const id of [...threadIds, ...inTrees]) reads.add(childrenOf(id));
     for (const id of threadIds) reads.add(tags.thread(id));
     const rows = await shownRows(inTrees, reads);
+    if (inTrees.length === 0 && decisionReads === undefined) return new Map<string, ThreadRow[]>();
     const members = membersIn([...threadIds, ...inTrees], reads);
     return new Map(
       trees.map(({ threadId, descendantIds }) => {
