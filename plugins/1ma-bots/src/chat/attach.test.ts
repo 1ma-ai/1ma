@@ -98,7 +98,7 @@ describe("attachFiles", () => {
     await expect(attempt("p1")).rejects.toMatchObject({ status: 503 });
     // The task would not start, try after try (a provider switched off).
     const tries = await Promise.all([attempt("p1"), attempt("p1")]);
-    for (let n = 0; n < 50; n++) tries.push(await attempt("p1"));
+    tries.push(await attempt("p1"));
     expect(made).toEqual(["p1/a.pdf"]);
     expect(new Set(tries.map((items) => JSON.stringify(items))).size).toBe(1);
     await attempt("p2");

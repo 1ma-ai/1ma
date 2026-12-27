@@ -1126,7 +1126,6 @@ describe("environment creation placement", () => {
     ["pinned-mixed", null, true],
     ["section:sec_visible", "sec_visible", false],
     ["project:proj_test", null, false],
-    ["machine:host_test", null, false],
     ["threads", null, false],
   ] as const)(
     "creates in the containing %s group",

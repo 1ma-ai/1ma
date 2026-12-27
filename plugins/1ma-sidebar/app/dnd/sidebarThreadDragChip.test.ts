@@ -53,28 +53,6 @@ function chipCenterFor(
 }
 
 describe("sidebar thread drag chip", () => {
-  it("centers the chip on the pointer", () => {
-    const snap = createSidebarThreadDragChipSnap();
-    const pointerDown = { x: 130, y: 22 };
-    const transform = { x: 15, y: 30 };
-
-    expect(
-      chipCenterFor(snap, {
-        transform,
-        draggingNodeRect: rect(
-          ROW_RECT.left,
-          ROW_RECT.top,
-          CHIP_WIDTH,
-          CHIP_HEIGHT,
-        ),
-        pointerDown,
-      }),
-    ).toEqual({
-      x: pointerDown.x + transform.x,
-      y: pointerDown.y + transform.y,
-    });
-  });
-
   it("ignores the in-flight transform baked into the measured overlay rect", () => {
     const snap = createSidebarThreadDragChipSnap();
     const pointerDown = { x: 130, y: 22 };

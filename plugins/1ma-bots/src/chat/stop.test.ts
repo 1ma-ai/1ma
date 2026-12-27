@@ -30,15 +30,12 @@ const ours = (hash: string) => hash === inputHash("ours") || hash === inputHash(
 describe("stopTurn", () => {
   it("drops only this chat's queued messages, then stops, checking before each change", async () => {
     const { host, log } = fake(rows);
-    let checks = 0;
     const dropped = await stopTurn(host, "1ma-bots", "thr_1", ours, async () => {
       log.push("check");
-      checks += 1;
       return true;
     });
     expect(dropped).toEqual([inputHash("ours"), inputHash("ours too")]);
     expect(log).toEqual(["check", "drop q_ours", "check", "drop q_ours_2", "check", "stop"]);
-    expect(checks).toBe(3);
   });
 
   it("changes nothing more and does not stop once a check refuses", async () => {

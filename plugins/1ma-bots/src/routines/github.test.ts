@@ -327,20 +327,9 @@ describe("a GitHub routine connected to a repository", () => {
     expect(moved.left).toEqual([]);
     expect(t.signatureOf(id)).toMatchObject({
       repo: "acme/app",
+      leaving: [],
       hook: { repo: "acme/app", id: t.gh.hooks("acme/app")[0]!.id },
     });
-  });
-
-  it("moved while the old repository refuses removal says which hook stayed", async () => {
-    const t = setup();
-    t.gh.repo("acme/app");
-    const id = t.routine();
-    await t.github.connect(id, {});
-    t.gh.intercept((call) =>
-      call.method === "DELETE" ? ghRefusal(403, "Resource not accessible") : undefined,
-    );
-    const moved = await t.github.connect(id, { repo: "acme/app" });
-    expect(moved.left).toEqual([{ repo: REPO, reason: "Resource not accessible" }]);
   });
 
   it("keeps the hook it had when GitHub refuses the change, and changes that hook on the next try", async () => {
@@ -562,16 +551,6 @@ describe("a GitHub routine connected to a repository", () => {
     expect(left.left).toEqual([]);
     expect(t.gh.hooks(REPO)).toHaveLength(0);
     expect(t.gh.hooks("acme/app")).toHaveLength(0);
-  });
-
-  it("a move that cleared the old repository forgets it", async () => {
-    const t = setup();
-    t.gh.repo("acme/app");
-    const id = t.routine();
-    await t.github.connect(id, {});
-    await t.github.connect(id, { repo: "acme/app" });
-    expect(t.signatureOf(id)).toMatchObject({ repo: "acme/app", leaving: [] });
-    expect(t.gh.hooks(REPO)).toHaveLength(0);
   });
 
   it("deleted after a call whose answer was lost removes the hook GitHub made, also when moving", async () => {

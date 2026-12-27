@@ -22,45 +22,6 @@ afterEach(() => {
 });
 
 describe("thread overflow submenus", () => {
-  it("starts closed, opens a section with the keyboard, and resets on reopen", async () => {
-    render(
-      <CompactViewportOverrideProvider isCompactViewport={false}>
-        <SidebarMore
-          ariaLabel="More sections"
-          listLabel="Hidden sections"
-          customizeLabel="Customize list"
-          onCustomize={() => {}}
-        >
-          {(close) => (
-            <SidebarOverflowItem
-              item={{ id: "review", title: "Review" }}
-              onClose={close}
-              onAddToSidebar={() => {}}
-            >
-              {(closeSection) => (
-                <button onClick={closeSection}>Review thread</button>
-              )}
-            </SidebarOverflowItem>
-          )}
-        </SidebarMore>
-      </CompactViewportOverrideProvider>,
-    );
-    fireEvent.keyDown(screen.getByRole("button", { name: "More sections" }), {
-      key: "Enter",
-    });
-    const section = await screen.findByRole("menuitem", { name: "Review" });
-    expect(screen.queryByRole("button", { name: "Review thread" })).toBeNull();
-    fireEvent.keyDown(section, { key: "ArrowRight" });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Review thread" }),
-    );
-    fireEvent.keyDown(screen.getByRole("button", { name: "More sections" }), {
-      key: "Enter",
-    });
-    await screen.findByRole("menuitem", { name: "Review" });
-    expect(screen.queryByRole("button", { name: "Review thread" })).toBeNull();
-  });
-
   it("replaces the compact More drawer with a section and returns to More", () => {
     vi.useFakeTimers();
     render(

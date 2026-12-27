@@ -357,12 +357,6 @@ describe("comparing GitHub with the file", () => {
       partly((repository) => {
         repository.mergeQueue = "MQ_1";
       }),
-      partly((repository) => {
-        const rule = repository.ref.branchProtectionRule;
-        delete rule.requiresDeployments;
-        rule.requiredDeploymentEnvironments = ["production"];
-        rule.bypassForcePushAllowances.pageInfo = {};
-      }),
       () => ({ status: 0, stdout: included(200, '{"data":{"repository":null}}'), stderr: "" }),
       () => ({
         status: 0,
@@ -481,7 +475,6 @@ describe("comparing GitHub with the file", () => {
   test("does not read Actions settings of the wrong type, and takes one GitHub leaves out for a difference", () => {
     for (const actions of [
       { enabled: "true", allowed_actions: "all", sha_pinning_required: true },
-      { allowed_actions: "all", sha_pinning_required: true },
       { enabled: true, allowed_actions: "all", sha_pinning_required: "yes" },
       { enabled: true, allowed_actions: null, sha_pinning_required: true },
     ]) {

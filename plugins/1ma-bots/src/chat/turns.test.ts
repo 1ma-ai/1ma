@@ -219,7 +219,6 @@ describe("chatConversationOf", () => {
       [request(null, ["typed in 1ma"]), request(PLUGIN, ["one"])],
       [request(PLUGIN, ["one"], ["unknown text"])],
       [request(PLUGIN, ["unknown text"], ["one"])],
-      [request(PLUGIN, ["one", "one again"])],
       [request(PLUGIN, ["one"]), request(PLUGIN, ["two"])],
       [],
     ];

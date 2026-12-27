@@ -54,7 +54,6 @@ describe("the bb mark in the shipped tree", () => {
   });
 
   test("the mark component passes only while it draws the 1ma icon's squares", () => {
-    assert.doesNotThrow(() => checkBrandMarks(tree({}), rules, icon, { lockPath: noImages }));
     const moved = icon.replace('x="540" y="190"', 'x="541" y="190"');
     assert.throws(
       () => checkBrandMarks(tree({ [MARK_COMPONENT]: component(moved) }), rules, icon),

@@ -186,13 +186,7 @@ const blurActive = (page) =>
 const waitEnabled = (page, locator) =>
   locator.and(page.locator(":enabled")).waitFor({ timeout: 30_000 });
 
-// The cards stacked on the composer: an approval card that waits for the
-// owner, the queue of a task that is still working, and a question card with
-// two questions (tabs) whose first one takes a typed answer.
-export async function measureBanners(
-  page,
-  { name, approvalThread, workingThread, queued, questionThread },
-) {
+export async function measureBanners(page, { name, approvalThread, questionThread }) {
   await page.goto(`${server.url}/projects/${projects.alpha}/threads/${approvalThread}`);
   const approval = page
     .locator('section[aria-label="Approval needed"]')
@@ -201,14 +195,8 @@ export async function measureBanners(
   await waitDrawn(page, approval, `${name}-approval`);
   await shoot(page, `${name}-approval`);
   const approvalCard = await ownShape(approval);
-  await page.goto(`${server.url}/projects/${projects.alpha}/threads/${workingThread}`);
-  const row = page.locator("[data-queued-message-row]").filter({ hasText: queued }).first();
-  await waitDrawn(page, row, `${name}-queued`);
-  await shoot(page, `${name}-queued`);
-  const queuedList = await ownShape(page.locator('[aria-label="Queued messages"]').first());
   return {
     approvalCard,
-    queuedList,
     question: await measureQuestion(page, { name, questionThread }),
   };
 }
@@ -507,7 +495,7 @@ export async function measureCompactChip(page, { device, name, threadId }) {
 // text the menu arrow joins it into one pill, and the arrow opens the same
 // menu by mouse and by keyboard. Phone: no arrow; a long press opens the menu
 // and sends nothing. Stop, on a working task, is a circle.
-export async function measureSend(page, { device, name, threadId, workingThreadId }) {
+export async function measureSend(page, { device, name, threadId, workingThreadId, queued }) {
   const shapeOf = (locator) =>
     locator.evaluate((node) => {
       const box = node.getBoundingClientRect();
@@ -600,9 +588,13 @@ export async function measureSend(page, { device, name, threadId, workingThreadI
   await waitDrawn(page, stop, `${name}-stop`);
   await shoot(page, `${name}-stop`);
   const stopShape = await shapeOf(stop);
+  const row = page.locator("[data-queued-message-row]").filter({ hasText: queued }).first();
+  await waitDrawn(page, row, `${name}-queued`);
+  await shoot(page, `${name}-queued`);
+  const queuedList = await ownShape(page.locator('[aria-label="Queued messages"]').first());
   await page.goto(`${server.url}/projects/${projects.alpha}/threads/${threadId}`);
   await waitDrawn(page, page.locator(`${ANSWER} h2`).first(), `${name}-after-send`);
-  return { empty, withText, menu, stop: stopShape };
+  return { send: { empty, withText, menu, stop: stopShape }, queuedList };
 }
 
 export async function measurePluginDialog(page, { name, botId }) {

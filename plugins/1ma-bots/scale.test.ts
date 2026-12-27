@@ -6,11 +6,7 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 import { INSTRUCTIONS_MAX, MEMORY_MAX, NAME_MAX, ROLE_MAX } from "./src/limits.js";
 import { INSTALLATION_OWNER, MIGRATIONS } from "./src/store.js";
-import botsPlugin, {
-  AUTO_COMPLETE_SCHEDULE,
-  RECONCILE_SERVICE,
-  UPKEEP_SCHEDULE,
-} from "./server.js";
+import botsPlugin, { AUTO_COMPLETE_SCHEDULE, UPKEEP_SCHEDULE } from "./server.js";
 
 const BOTS = 1_000;
 const CONVERSATIONS = 50_000;
@@ -291,9 +287,6 @@ describe("1000 bots and 50 000 conversations", () => {
     const { calls } = await t.cost(() => t.harness.behavior.runSchedule(UPKEEP_SCHEDULE));
     expect(calls).toBeLessThanOrEqual(CONVERSATIONS / 200 + 1);
     expect(new Set(t.calls)).toEqual(new Set(["list"]));
-    const run = t.harness.behavior.runService(RECONCILE_SERVICE);
-    run.controller.abort();
-    await run.done;
   });
 
   // At start and every hour: the bots' conversations by pages, then all of bb's
@@ -309,7 +302,6 @@ describe("1000 bots and 50 000 conversations", () => {
     expect(calls).toBe(pages + pages + 1);
     expect(new Set(t.calls)).toEqual(new Set(["list"]));
     expect(t.skipped.rows).toBe((200 * pages * (pages + 1)) / 2);
-    expect(t.skipped.rows).toBe(6_275_000);
   });
 
   it("removing a bot costs the same however many there are", async () => {

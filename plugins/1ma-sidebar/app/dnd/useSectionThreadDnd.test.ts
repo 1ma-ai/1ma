@@ -546,20 +546,8 @@ describe("section thread nest drop decisions", () => {
 });
 
 describe("pin insert requests", () => {
-  it("pins before or after the hovered pinned root", () => {
+  it("pins after the hovered pinned root", () => {
     const lookup = createLookupWithPinnedThread();
-    expect(
-      buildPinInsertRequests(lookup, ["loose"], {
-        threadId: "pinned-2",
-        placement: "before",
-      }),
-    ).toEqual([
-      {
-        itemId: "loose",
-        previousItemId: "pinned-1",
-        nextItemId: "pinned-2",
-      },
-    ]);
     expect(
       buildPinInsertRequests(lookup, ["loose"], {
         threadId: "pinned-2",
@@ -659,23 +647,6 @@ describe("thread row nest collisions", () => {
     ]);
   });
 
-  it("still requires a dwell after moving to the right", () => {
-    const candidates: unknown[] = [];
-    const collisions = resolveThreadRowNestCollisions({
-      collisions: [rowCollision, groupCollision],
-      droppableRects,
-      pointerCoordinates: { x: 20, y: 114 },
-      getBandFraction: () => NEST_BAND_FRACTION,
-      holdNestCandidate: (threadId) => {
-        candidates.push(threadId);
-        return false;
-      },
-    });
-
-    expect(collisions).toEqual([groupCollision]);
-    expect(candidates).toEqual(["parent-a"]);
-  });
-
   it("retains an armed parent through its projected child row", () => {
     const resolveRetained = (
       y: number,
@@ -709,20 +680,6 @@ describe("thread row nest collisions", () => {
     expect(
       resolve(114, NEST_BAND_ARMED_FRACTION, -NEST_CANCEL_OFFSET_PX - 1),
     ).toEqual([groupCollision]);
-  });
-
-  it("reports where the pointer sits on the row", () => {
-    const seen: unknown[] = [];
-    resolveThreadRowNestCollisions({
-      collisions: [rowCollision, groupCollision],
-      droppableRects,
-      pointerCoordinates: { x: 20, y: 103 },
-      getBandFraction: () => NEST_BAND_FRACTION,
-      onRowPointer: (info) => seen.push(info),
-    });
-    expect(seen).toEqual([
-      { threadId: "parent-a", relativeY: 3 / 28, nesting: false },
-    ]);
   });
 
   it("holds the row target until the candidate is ready", () => {

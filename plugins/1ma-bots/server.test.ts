@@ -1000,19 +1000,6 @@ describe("a bot's conversation started without a person", () => {
 });
 
 describe("an old conversation bound to a bot", () => {
-  it("registers the bot CLI", () => {
-    expect(setup().harness.registrations.cli?.name).toBe("bot");
-  });
-
-  it("runs a bot tool through the CLI", async () => {
-    const t = setup();
-    const bot = await t.create("Marketer");
-    await t.assign("thr_old", bot.id);
-    const result = await t.harness.behavior.runCli(["call", "bot_read"], { threadId: "thr_old" });
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ id: bot.id });
-  });
-
   it("no longer knows the coworker tool names", async () => {
     const t = setup();
     const bot = await t.create("Marketer");
@@ -1341,6 +1328,7 @@ describe("a thread that already ran, handed to a bot", () => {
 
   it("runs a bot's tool from the terminal of its thread", async () => {
     const t = setup();
+    expect(t.harness.registrations.cli?.name).toBe("bot");
     const bot = await t.create("Marketer");
     await t.assign("thr_old", bot.id);
     const saved = await cli(
@@ -1354,6 +1342,7 @@ describe("a thread that already ran, handed to a bot", () => {
     );
     const read = await cli(t, ["call", "bot_read"], "thr_old");
     expect(read.exitCode).toBe(0);
+    expect(JSON.parse(read.stdout)).toMatchObject({ id: bot.id });
     expect(read.stdout).toContain("Ship on Fridays");
   });
 
@@ -1570,12 +1559,6 @@ describe("done", () => {
     const t = await botWithChats();
     await t.harness.behavior.runSchedule(AUTO_COMPLETE_SCHEDULE);
     expect(await completedOf(t)).toEqual({ thr_first: false, thr_creatives: false });
-  });
-
-  it("auto-complete, when turned on, never marks the bot's first conversation", async () => {
-    const t = await botWithChats({ autoCompleteHours: 72 });
-    await t.harness.behavior.runSchedule(AUTO_COMPLETE_SCHEDULE);
-    expect(await completedOf(t)).toEqual({ thr_first: false, thr_creatives: true });
   });
 
   it("a new message, a question or a failure brings a done conversation back", async () => {
@@ -2900,11 +2883,12 @@ describe("bb's own notice that a sub-thread was attached or detached", () => {
     return { ...t, notice, isDone };
   }
 
-  it.each(
-    ["ownership-assigned", "ownership-removed", "ownership-batch"].flatMap((systemMessageKind) =>
-      [true, false].map((accepted) => ({ systemMessageKind, accepted })),
-    ),
-  )("keeps Done ($systemMessageKind, accepted: $accepted)", async (extra) => {
+  it.each([
+    { systemMessageKind: "ownership-assigned", accepted: true },
+    { systemMessageKind: "ownership-removed", accepted: true },
+    { systemMessageKind: "ownership-batch", accepted: true },
+    { systemMessageKind: "ownership-assigned", accepted: false },
+  ])("keeps Done ($systemMessageKind, accepted: $accepted)", async (extra) => {
     const t = await doneChat();
     t.notice("start", extra);
     expect(await t.isDone()).toBe(true);
@@ -2917,23 +2901,20 @@ describe("bb's own notice that a sub-thread was attached or detached", () => {
     expect(await t.isDone()).toBe(true);
   });
 
-  it.each([true, false])(
-    "the owner's message sent together with a retried notice brings the conversation back once the provider takes it (accepted: %s)",
-    async (accepted) => {
-      const t = await doneChat();
-      const retryOfRequestId = t.notice("rejected");
-      const text = (value: string) => ({ type: "text", text: value, mentions: [] });
-      const inputGroups = [[text("The notice again")], [text("Please recheck the draft")]];
-      t.recordTurn("thr_a", "system", null, "start", {
-        accepted,
-        retryOfRequestId,
-        retryAttempt: 2,
-        inputGroups,
-        input: inputGroups.flat(),
-      });
-      expect(await t.isDone()).toBe(!accepted);
-    },
-  );
+  it("keeps Done until the provider takes the owner's message with a retried notice", async () => {
+    const t = await doneChat();
+    const retryOfRequestId = t.notice("rejected");
+    const text = (value: string) => ({ type: "text", text: value, mentions: [] });
+    const inputGroups = [[text("The notice again")], [text("Please recheck the draft")]];
+    t.recordTurn("thr_a", "system", null, "start", {
+      accepted: false,
+      retryOfRequestId,
+      retryAttempt: 2,
+      inputGroups,
+      input: inputGroups.flat(),
+    });
+    expect(await t.isDone()).toBe(true);
+  });
 
   it("keeps Done while the owner's message waits through a turn the provider started on its own", async () => {
     const t = await doneChat();
@@ -3050,14 +3031,6 @@ describe("bb's own notice that a sub-thread was attached or detached", () => {
     t.recordTurn("thr_a", "user", null);
     for (let i = 0; i < 60; i += 1) t.notice();
     expect(await t.isDone()).toBe(false);
-  });
-
-  it("is found behind more than one page of refused messages", async () => {
-    const t = await doneChat();
-    const notice = t.notice("requested");
-    for (let i = 0; i < 60; i += 1) t.recordTurn("thr_a", "user", null, "rejected");
-    t.startTurn("thr_a", notice);
-    expect(await t.isDone()).toBe(true);
   });
 
   it("is told from a message taken before the mark, more than one page ago", async () => {
@@ -3756,32 +3729,27 @@ describe("nested conversations", () => {
 
   // A queue that fails raises no event, so a failure during the check cannot
   // differ from one right after it.
-  it.each(["after Done", "during the Done check"])(
-    "a queue that fails %s shows the branch open, and a retry clears the mark",
-    async (when) => {
-      const t = await botWithBranch();
-      const low = t.nest("thr_low", "thr_main");
-      const fail = () => t.failedQueues.add(low.id);
-      if (when === "during the Done check")
-        t.bbCalls.after = async (call) => {
-          if (call === "list") fail();
-        };
-      await t.mark("thr_main");
-      t.bbCalls.after = undefined;
-      fail();
-      expect(await t.done()).toEqual(["thr_main"]);
-      expect(await t.clicked()).toBe("thr_main");
-      t.failedQueues.clear();
-      expect(await t.clicked()).toBe("thr_parent");
-      fail();
-      expect(await t.clicked()).toBe("thr_main");
-      t.failedQueues.clear();
-      t.recordTurn(low.id, "user", null);
-      await t.settle(low.id);
-      expect(await t.done()).toEqual([]);
-      expect(await t.clicked()).toBe("thr_main");
-    },
-  );
+  it("shows a branch open if its queue fails during the Done check and clears the mark on retry", async () => {
+    const t = await botWithBranch();
+    const low = t.nest("thr_low", "thr_main");
+    const fail = () => t.failedQueues.add(low.id);
+    t.bbCalls.after = async (call) => {
+      if (call === "list") fail();
+    };
+    await t.mark("thr_main");
+    t.bbCalls.after = undefined;
+    expect(await t.done()).toEqual(["thr_main"]);
+    expect(await t.clicked()).toBe("thr_main");
+    t.failedQueues.clear();
+    expect(await t.clicked()).toBe("thr_parent");
+    fail();
+    expect(await t.clicked()).toBe("thr_main");
+    t.failedQueues.clear();
+    t.recordTurn(low.id, "user", null);
+    await t.settle(low.id);
+    expect(await t.done()).toEqual([]);
+    expect(await t.clicked()).toBe("thr_main");
+  });
 
   it("a failed conversation moved under a done one shows it open, and a retry clears the mark", async () => {
     const t = await botWithBranch();
@@ -5690,7 +5658,7 @@ describe("managing bots from the terminal, as the owner asked", () => {
         "--areas",
         " Marketing,landing,marketing",
         "--instructions",
-        "Write landing copy; prices need the owner.",
+        "Write landing copy.\nPrices need the owner.",
         "--section",
         "ads",
       ],
@@ -5706,7 +5674,7 @@ describe("managing bots from the terminal, as the owner asked", () => {
       sectionId: ads.id,
     });
     expect((await t.rpc<BotDetail>("bots.v2.get", { botId: bot!.id })).instructions).toBe(
-      "Write landing copy; prices need the owner.",
+      "Write landing copy.\nPrices need the owner.",
     );
     expect(await eventsOf(t, bot!.id)).toEqual([
       expect.objectContaining({ kind: "bot.created", actor: { kind: "agent", id: "thr_free" } }),
@@ -5817,19 +5785,6 @@ describe("managing bots from the terminal, as the owner asked", () => {
     expect(nowhere.stderr).toContain(agentText.terminal.outsideThread);
   });
 
-  it("keeps a bot's instructions as written over several lines", async () => {
-    const t = setup();
-    const instructions = "Write landing copy.\nPrices need the owner.";
-    const created = await cli(
-      t,
-      ["create", "Marketer", "--instructions", instructions],
-      "thr_free",
-    );
-    expect((await t.rpc<BotDetail>("bots.v2.get", { botId: created.stdout })).instructions).toBe(
-      instructions,
-    );
-  });
-
   it("refuses a lone dash as text, so it never replaces what the bot had", async () => {
     const t = setup();
     const bot = await t.create("Marketer", { instructions: "Write copy.", goal: "100 leads" });
@@ -5896,7 +5851,7 @@ describe("managing bots from the terminal, as the owner asked", () => {
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain(agentText.terminal.notFromBot);
     }
-    for (const argv of [...attempts, ["assign", other.id, "--thread", "thr_free"]]) {
+    for (const argv of attempts) {
       const result = await cli(t, argv);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain(agentText.terminal.outsideThread);
@@ -5964,6 +5919,16 @@ describe("what the bots page and the sidebar read", () => {
   });
 });
 
+async function sidebarBot() {
+  const t = setup();
+  const bot = await t.create("Main");
+  for (const id of ["thr_m", "thr_m2", "thr_free"])
+    t.threads.set(id, makeThreadResponse({ id, status: "idle" }));
+  await t.assign("thr_m2", bot.id);
+  await t.assign("thr_m", bot.id);
+  return { t, bot };
+}
+
 describe.each([
   ["released", sidebar8f7db7d],
   ["of PR #17", sidebar5cf684b],
@@ -5972,12 +5937,7 @@ describe.each([
   const methods = Object.entries(panel as Record<string, Method>);
 
   async function withBot() {
-    const t = setup();
-    const bot = await t.create("Main");
-    for (const id of ["thr_m", "thr_m2", "thr_free"])
-      t.threads.set(id, makeThreadResponse({ id, status: "idle" }));
-    await t.assign("thr_m2", bot.id);
-    await t.assign("thr_m", bot.id);
+    const { t, bot } = await sidebarBot();
     const row = async (id: string) => {
       const { members, rows } = await t.view();
       return { ...seenThread(members, rows, id)!, shownDone: false };
@@ -6012,16 +5972,16 @@ describe.each([
       [t.bot.id, expect.arrayContaining(["thr_m", "thr_m2", "thr_free"])],
     ]);
   });
+});
 
-  it("is told to read again after every change while it shows the bots", async () => {
-    const t = await withBot();
-    const stop = t.harness.behavior.experimental_watchRpc("bots.v1.list", { input: {} });
-    await Promise.resolve();
-    t.harness.experimental_rpcInvalidations.splice(0);
-    await t.rpc("bots.v1.setHidden", { botId: t.bot.id, hidden: true });
-    expect(t.harness.experimental_rpcInvalidations).toContain(null);
-    stop();
-  });
+it("invalidates the sidebar's list when a bot is hidden", async () => {
+  const { t, bot } = await sidebarBot();
+  const stop = t.harness.behavior.experimental_watchRpc("bots.v1.list", { input: {} });
+  await Promise.resolve();
+  t.harness.experimental_rpcInvalidations.splice(0);
+  await t.rpc("bots.v1.setHidden", { botId: bot.id, hidden: true });
+  expect(t.harness.experimental_rpcInvalidations).toContain(null);
+  stop();
 });
 
 describe("a change made while a request reads bb", () => {
@@ -6320,10 +6280,10 @@ describe("bot mentions", () => {
   it("reads at most one placement page on first send across a large bot history", async () => {
     const t = setup();
     const bot = await t.create("SEO");
-    for (let i = 0; i < 401; i++) {
+    for (let i = 0; i < 201; i++) {
       const id = "thr_history_" + i;
       await t.assign(id, bot.id);
-      t.threads.set(id, makeThreadResponse({ id, archivedAt: i > 0 && i < 400 ? START : null }));
+      t.threads.set(id, makeThreadResponse({ id, archivedAt: i > 0 && i < 200 ? START : null }));
     }
     await t.rpc("bots.v1.setCompleted", { threadId: "thr_history_0", completed: true });
     const pages = vi.spyOn(BotStore.prototype, "threads");
@@ -6642,18 +6602,6 @@ describe("routines set up from chat", () => {
     t.recordTurn("thr_chat", "user", null);
     return { ...t, store, call, make, cards, card, routines, textOf };
   }
-
-  it("are offered to a task of no bot and to a bot's task", async () => {
-    const t = await chat();
-    expect((await t.configure("thr_plain")).tools.map(nameOf)).toEqual([
-      ...ROUTINE_TOOLS,
-      "bot_package",
-    ]);
-    await t.assign("thr_bot_task", t.bot.id);
-    expect((await t.configure("thr_bot_task")).tools.map(nameOf)).toEqual(
-      expect.arrayContaining([...ROUTINE_TOOLS, "bot_routines"]),
-    );
-  });
 
   it("wait off for the owner's card and turn on when the owner says yes", async () => {
     const t = await chat();

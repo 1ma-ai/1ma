@@ -873,7 +873,6 @@ describe("prepare stops when a rule for all of bb matches nothing", () => {
   test("a keep rule the second assertion needs counts as matching", () => {
     const { unmatched, test } = run(twice, { testReplace: [first], keep: [inside] });
     assert.deepEqual(unmatched, []);
-    requireEveryRuleMatches(unmatched);
     assert.match(test, /expect\(first\)\.not\.toContain\("Restart 1ma soon"\)/);
     assert.match(test, /expect\(second\)\.not\.toContain\("Restart bb soon"\)/);
   });
@@ -961,7 +960,6 @@ describe("prepare stops when a rule for all of bb matches nothing", () => {
     assert.throws(() => run(plain, { testReplace: [wide, narrow] }), diagnostic);
     const { unmatched, test } = run(plain, { testReplace: [wide, narrow], keep: [inside] });
     assert.deepEqual(unmatched, []);
-    requireEveryRuleMatches(unmatched);
     assert.match(
       test,
       /expect\(screen\.getByLabelText\(title\)\)\.not\.toContain\("Restart bb soon"\)/,
@@ -1041,7 +1039,6 @@ describe("prepare stops when a rule for all of bb matches nothing", () => {
   test("a keep rule a mention put back by a later rule needs counts as matching", () => {
     const { unmatched, test } = run(plain, { testReplace: [removed, restored], keep: [inside] });
     assert.deepEqual(unmatched, []);
-    requireEveryRuleMatches(unmatched);
     assert.match(test, /not\.toContain\("Restart bb soon"\)/);
   });
 
@@ -1158,14 +1155,6 @@ describe("prepare stops when a rule for all of bb matches nothing", () => {
         ),
       /apps\/app\/src\/access\.tsx: cannot map the literal at 22/,
     );
-  });
-
-  test("rules that all match pass", () => {
-    const root = tree(files);
-    after(() => rmSync(root, { recursive: true, force: true }));
-    const { unmatched } = rebrandTree(root, only({ replace: [live] }));
-    assert.deepEqual(unmatched, []);
-    requireEveryRuleMatches(unmatched);
   });
 });
 

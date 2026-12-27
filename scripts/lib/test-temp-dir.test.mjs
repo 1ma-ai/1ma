@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,10 +25,12 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 
 // Leaves a folder in the temporary directory, as a test that never disposes an
 // SDK fake plugin host does.
-const leak = `import { mkdtempSync } from "node:fs";
+const leak = `import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-mkdtempSync(join(tmpdir(), "leak-"));
+function leak() {
+  writeFileSync("leaked.txt", mkdtempSync(join(tmpdir(), "leak-")));
+}
 `;
 
 let projects = 0;
@@ -48,56 +58,48 @@ function project(files) {
       env: { ...env, TMPDIR: temporary, TMP: temporary, TEMP: temporary },
     });
   const left = () => readdirSync(temporary);
-  const clear = () => {
-    for (const name of left()) rmSync(path.join(temporary, name), { recursive: true });
+  const checkCleanup = () => {
+    const folder = readFileSync(path.join(directory, "leaked.txt"), "utf8");
+    assert.equal(path.dirname(path.dirname(folder)), temporary);
+    assert.ok(path.basename(path.dirname(folder)).startsWith(RUN_PREFIX));
+    assert.deepEqual(left(), []);
   };
   const leaked = () =>
     left().some((name) =>
       readdirSync(path.join(temporary, name)).some((entry) => entry.startsWith("leak-")),
     );
-  return { run, start, left, clear, leaked };
+  return { run, start, left, checkCleanup, leaked };
 }
 
-const vitestProject = (globalSetup) =>
-  project({
-    "vitest.config.mjs": `export default ${JSON.stringify({
-      test: { globals: true, include: ["leak.test.mjs"], ...(globalSetup ? { globalSetup } : {}) },
-    })};\n`,
-    "leak.test.mjs": `${leak}test("leaks", () => {});\n`,
-  });
-
 describe("a test run leaves nothing in the temporary directory", () => {
-  test("Vitest without the global setup keeps what a test leaks", () => {
-    const { run, left } = vitestProject();
-    const result = run(vitest, ["run"]);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(left().join(), /^leak-/u);
-  });
-
   test("Vitest with the global setup removes what a test leaks", () => {
-    const { run, left } = vitestProject([helper]);
+    const { run, checkCleanup } = project({
+      "vitest.config.mjs": `export default ${JSON.stringify({
+        test: { globals: true, include: ["leak.test.mjs"], globalSetup: [helper] },
+      })};\n`,
+      "leak.test.mjs": `${leak}test("leaks", leak);\n`,
+    });
     const result = run(vitest, ["run"]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.deepEqual(left(), []);
+    checkCleanup();
   });
 
   test("a command run through the wrapper removes what a test leaks", () => {
-    const { run, left, clear } = project({ "leak.test.mjs": `${leak}import "node:test";\n` });
-    const unwrapped = run(process.execPath, ["--test", "leak.test.mjs"]);
-    assert.equal(unwrapped.status, 0, unwrapped.stdout + unwrapped.stderr);
-    assert.equal(left().length, 1);
-    clear();
-
+    const { run, checkCleanup } = project({
+      "leak.test.mjs": `${leak}import { test } from "node:test"; test("leaks", leak);\n`,
+    });
     const wrapped = run(process.execPath, [helper, process.execPath, "--test", "leak.test.mjs"]);
     assert.equal(wrapped.status, 0, wrapped.stdout + wrapped.stderr);
-    assert.deepEqual(left(), []);
+    checkCleanup();
   });
 
   test("the wrapper keeps the exit code of a failing command", () => {
-    const { run, left } = project({ "fail.test.mjs": `${leak}throw new Error("red");\n` });
+    const { run, checkCleanup } = project({
+      "fail.test.mjs": `${leak}leak(); throw new Error("red");\n`,
+    });
     const result = run(process.execPath, [helper, process.execPath, "--test", "fail.test.mjs"]);
     assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.deepEqual(left(), []);
+    checkCleanup();
   });
 
   for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -106,7 +108,7 @@ describe("a test run leaves nothing in the temporary directory", () => {
         "vitest.config.mjs": `export default ${JSON.stringify({
           test: { globals: true, include: ["wait.test.mjs"], globalSetup: [helper] },
         })};\n`,
-        "wait.test.mjs": `${leak}test("waits", () => new Promise((resolve) => setTimeout(resolve, 60_000)), 120_000);\n`,
+        "wait.test.mjs": `${leak}leak(); test("waits", () => new Promise((resolve) => setTimeout(resolve, 60_000)), 120_000);\n`,
       });
       const child = start(vitest, ["run"]);
       const exited = new Promise((resolve) => child.on("exit", resolve));

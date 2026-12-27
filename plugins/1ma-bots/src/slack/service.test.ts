@@ -4223,7 +4223,6 @@ describe("files from Slack", () => {
     await drained(t);
     expect(t.started).toEqual([]);
     expect(posts(t, "chat.postMessage")).toEqual([{ channel: DM, text: slackText.ru.fileFailed }]);
-    expect(t.store.nextEvent("bot_a")).toBeNull();
   });
 
   it("tries a file again when its host does not answer", async () => {

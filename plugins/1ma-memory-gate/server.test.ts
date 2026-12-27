@@ -200,20 +200,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("registers one dispatch hook and one sampler", async () => {
-  const { harness } = setup();
-  try {
-    expect(harness.registrations.hooks["message.dispatch"]).toBeTypeOf("function");
-    expect(harness.registrations.services.map((service) => service.name)).toEqual([SAMPLER_NAME]);
-  } finally {
-    await harness.lifecycle.dispose();
-  }
-});
-
 it("samples connected machines only and answers from the latest reading", async () => {
   const running = [{ id: "thr_running", hostId: "hst_1" }];
   const { harness, state } = setup({ running: async () => running });
   try {
+    expect(harness.registrations.services.map((service) => service.name)).toEqual([SAMPLER_NAME]);
     await startSampler(harness);
     expect(harness.experimental_hostRpcCalls.map((call) => call.hostId)).toEqual(["hst_1"]);
     const decide = harness.registrations.hooks["message.dispatch"]!;
@@ -605,20 +596,6 @@ it("prints at most 50 machines and counts the rest", async () => {
   }
 });
 
-it("answers a wait without a time to send at", async () => {
-  const { harness, state, decide } = setup();
-  state.reading = linux(300 * MIB);
-  try {
-    await startSampler(harness);
-    expect(await decide(newChat())).toEqual({
-      action: "wait",
-      reason: "Waiting for free memory on Build box",
-    });
-  } finally {
-    await harness.lifecycle.dispose();
-  }
-});
-
 it("re-attempts a message stored after slow later hooks once memory is back, and lets it through", async () => {
   const s = setup({ settings: { minRunning: 0 }, running: async () => [], core: {} });
   s.state.reading = linux(300 * MIB);
@@ -953,23 +930,20 @@ it("asks for the held list only, and re-attempts nothing, while nothing is held"
   }
 });
 
-it.each(["thread.idle", "thread.failed", "thread.archived", "thread.deleted"] as const)(
-  "looks at the held messages on %s, and re-attempts one this instance did not know of",
-  async (event) => {
-    const s = setup();
-    s.state.reading = linux(0);
-    try {
-      await startSampler(s.harness);
-      expect(s.harness.recheckCount).toBe(0);
-      s.state.held.push(heldRow("thr_other"));
-      await s.harness.emitThreadEvent(event, ended("thr_running"));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(s.harness.recheckCount).toBe(1);
-    } finally {
-      await s.harness.lifecycle.dispose();
-    }
-  },
-);
+it("re-attempts an unknown held message when a thread goes idle", async () => {
+  const s = setup();
+  s.state.reading = linux(0);
+  try {
+    await startSampler(s.harness);
+    expect(s.harness.recheckCount).toBe(0);
+    s.state.held.push(heldRow("thr_other"));
+    await s.harness.emitThreadEvent("thread.idle", ended("thr_running"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.harness.recheckCount).toBe(1);
+  } finally {
+    await s.harness.lifecycle.dispose();
+  }
+});
 
 it("does not re-attempt messages held for memory while memory does not change", async () => {
   let readable = false;

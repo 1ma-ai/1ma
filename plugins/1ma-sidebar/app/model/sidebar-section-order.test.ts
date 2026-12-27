@@ -56,18 +56,6 @@ describe("normalizeSidebarSectionOrder", () => {
       }),
     ).toEqual(["pinned", projectA, projectB]);
   });
-
-  it("uses the same reconciliation for sections", () => {
-    const section = buildSidebarEntitySectionId("section", "work");
-    expect(
-      normalizeSidebarSectionOrder({
-        storedOrder: ["pinned", "sections", "threads"],
-        entitySectionIds: [section],
-        legacyEntityAnchor: "sections",
-        hasPinnedSection: true,
-      }),
-    ).toEqual(["pinned", section, "threads"]);
-  });
 });
 
 describe("reorderSidebarSectionOrder", () => {

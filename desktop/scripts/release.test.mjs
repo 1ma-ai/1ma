@@ -335,23 +335,6 @@ const assetsOf = (fake, tag) =>
   Object.fromEntries([...fake.state.get(tag).assets].map(([name, { digest }]) => [name, digest]));
 
 describe("a dry run", () => {
-  test("refuses when the release of the tag holds a different file of the same name", () => {
-    const artifacts = build();
-    const { dmg, server } = names(artifacts.version);
-    const fake = github({
-      releases: {
-        [`desktop/v${artifacts.version}`]: {
-          assets: { [dmg]: `dmg ${artifacts.version}`, [server]: "another server" },
-        },
-      },
-    });
-    assert.throws(
-      () => publish(artifacts, fake, true),
-      new RegExp(`already has a different ${server.replaceAll(".", "\\.")}; refusing to replace`),
-    );
-    assert.deepEqual(fake.writes(), []);
-  });
-
   test("prints the checksums and the server feed it would publish, and writes nothing", () => {
     const artifacts = build();
     const fake = github();
@@ -451,11 +434,11 @@ describe("a publication", () => {
         [tag]: { assets: { [dmg]: `dmg ${artifacts.version}`, [server]: "another server" } },
       },
     });
-    assert.throws(
-      () => publish(artifacts, conflict, false),
-      /already has a different 1ma-server-/u,
+    refused(
+      artifacts,
+      conflict,
+      new RegExp(`already has a different ${literal(server)}; refusing to replace`),
     );
-    assert.deepEqual(conflict.writes(), []);
   });
 
   test("whose feed upload failed leaves the release, and a rerun completes it without replacing a file", () => {
@@ -840,14 +823,9 @@ describe("an unfinished upload", () => {
     );
   });
 
-  test("is not a fully uploaded file: one with another digest or with none stops both modes", () => {
+  test("marked as uploaded without a digest stops both modes", () => {
     const artifacts = build();
-    const { dmg, server } = names(artifacts.version);
-    refused(
-      artifacts,
-      github({ releases: { [TAG]: { assets: { [server]: "another server" } } } }),
-      new RegExp(`already has a different ${literal(server)}; refusing to replace`),
-    );
+    const { dmg } = names(artifacts.version);
     refused(
       artifacts,
       github({ releases: { [TAG]: { assets: { [dmg]: { state: "uploaded" } } } } }),

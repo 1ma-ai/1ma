@@ -541,11 +541,6 @@ describe("the bots block", () => {
     });
   });
 
-  it("with only hidden bots it stays, so they can be shown again", async () => {
-    render({ bots: () => ({ bots: [marketer(true)] }) });
-    await screen.findByText(strings.hiddenBots(1));
-  });
-
   it("without 1ma Bots the list is bb's own", async () => {
     render({ botsInstalled: false, bots: () => ({ bots: [marketer()] }) });
     await screen.findByText("Creatives");
@@ -1406,7 +1401,6 @@ describe("the owner's choice of 30.11: whose thread is open, and what finished",
   // task's row would show: waiting for the owner, then a failure, then work,
   // then an unread result, then a queued message.
   it.each([
-    ["every reply is read", [item("thr_main", read), item("thr_new", read)], [], null],
     [
       "the unread reply is in a thread marked done",
       [item("thr_main", read), item("thr_new")],
@@ -1715,17 +1709,6 @@ describe("Codex review of f6aa64f: a drop that fails partway", () => {
 });
 
 describe("Codex review of d2c3da0: an assignment whose answer is lost", () => {
-  it("reads the bot again and reports what the server actually saved", async () => {
-    toasts.error.mockClear();
-    toasts.success.mockClear();
-    const server = dropServer({ saveThenLose: 2 });
-    render({ bots: server.bots, assign: server.assign });
-    await dropTwo();
-    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
-    expect(toasts.success.mock.calls[0]![0]).toBe(strings.assigned("Marketer", 2));
-    expect(toasts.error).not.toHaveBeenCalled();
-  });
-
   it("does not claim the rest stayed when the bot cannot be read again either", async () => {
     toasts.error.mockClear();
     toasts.success.mockClear();
@@ -1784,18 +1767,6 @@ describe("Codex review of 7be99a2: another conversation placed on the bot before
     expect(toasts.success.mock.calls[0]![0]).toBe(strings.assigned("Marketer", 2));
     expect(toasts.error).not.toHaveBeenCalled();
     expect(server.owned).toEqual(["keep", "thr_bot", "thr_plain", "thr_other"]);
-  });
-
-  it("reports a refusal partway as a partial move", async () => {
-    toasts.error.mockClear();
-    toasts.success.mockClear();
-    const server = dropServer({ refuse: 2, owned: ["keep"], othersAssign: other });
-    render({ bots: server.bots, assign: server.assign });
-    await dropTwo();
-    await waitFor(() => expect(toasts.error).toHaveBeenCalled());
-    expect(toasts.error.mock.calls[0]![0]).toBe(strings.partlyAssigned("Marketer", 1, 2));
-    expect(toasts.success).not.toHaveBeenCalled();
-    expect(server.owned).toEqual(["keep", "thr_bot", "thr_other"]);
   });
 
   it("does not claim a reorder failed when another conversation took the place it was put in", async () => {

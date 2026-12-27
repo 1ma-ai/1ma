@@ -389,13 +389,6 @@ describe("the bot page's controls", () => {
     expect(updates[0]).toMatchObject({ hidden: true, reach: [] });
   });
 
-  it("gives its text actions in a line the small corner", async () => {
-    await openPage(() => detailOf(null));
-    const showAll = await screen.findByRole("button", { name: strings.routines.showAll });
-    expect(classesOf(showAll)).toContain("rounded-sm");
-    expect(classesOf(showAll)).not.toContain("rounded-md");
-  });
-
   it("styles every text action of the plugin through the one shared class", () => {
     const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "src/ui");
     const sources = readdirSync(dir)
@@ -681,15 +674,11 @@ describe("the bot page's look", () => {
     fireEvent.click(screen.getByRole("button", { name }));
   };
 
-  it("draws its tabs as compact toggles", async () => {
-    await openPage(() => detailOf(null, look));
+  it("saves the shape, expression, colour and motion picked here", async () => {
+    const { updates } = await openPage(() => detailOf(null, look));
     const tab = screen.getByRole("button", { name: strings.look.tabs.shape });
     expect(tab.className.split(" ")).toContain("rounded-compact");
     expect(tab.className.split(" ")).not.toContain("rounded-md");
-  });
-
-  it("saves the shape, expression, colour and motion picked here", async () => {
-    const { updates } = await openPage(() => detailOf(null, look));
     pick(strings.look.tabs.shape, strings.look.shapes.triangle);
     pick(strings.look.tabs.expression, strings.look.expressions.sleepy);
     pick(strings.look.tabs.motion, strings.look.motions.still);
@@ -1767,7 +1756,10 @@ describe("routines", () => {
       },
     });
     await screen.findByText(strings.routines.ofCoworker(2));
-    fireEvent.click(screen.getByRole("button", { name: strings.routines.showAll }));
+    const showAll = screen.getByRole("button", { name: strings.routines.showAll });
+    expect(showAll.className.split(" ")).toContain("rounded-sm");
+    expect(showAll.className.split(" ")).not.toContain("rounded-md");
+    fireEvent.click(showAll);
     expect(view.inspection.navigateCalls).toEqual([
       { method: "toPluginPanel", path: "bots", options: { subPath: "routines/bot_1" } },
     ]);

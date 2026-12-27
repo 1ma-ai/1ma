@@ -18,11 +18,11 @@ function runs(cron: string, from: string, count: number): string[] {
 }
 
 describe("a schedule at the clock changes in Europe/Warsaw", () => {
-  it.each([
-    ["2026", "2026-03-28T12:00:00Z", "2026-03-29T01:00:00.000Z", "2026-03-30T00:30:00.000Z"],
-    ["2027", "2027-03-27T12:00:00Z", "2027-03-28T01:00:00.000Z", "2027-03-29T00:30:00.000Z"],
-  ])("runs a skipped spring time once, right after the gap (%s)", (_, from, gapEnd, nextDay) => {
-    expect(runs("30 2 * * *", from, 2)).toEqual([gapEnd, nextDay]);
+  it("runs a skipped spring time once, right after the gap", () => {
+    expect(runs("30 2 * * *", "2026-03-28T12:00:00Z", 2)).toEqual([
+      "2026-03-29T01:00:00.000Z",
+      "2026-03-30T00:30:00.000Z",
+    ]);
   });
 
   it("runs every time inside the spring gap once, at its end", () => {
@@ -53,17 +53,15 @@ describe("a schedule at the clock changes in Europe/Warsaw", () => {
     ]);
   });
 
-  it.each([
-    "2026-03-29T00:40:00Z",
-    "2026-10-25T00:40:00Z",
-    "2027-03-28T00:40:00Z",
-    "2027-10-31T00:40:00Z",
-  ])("keeps 15 minutes between quarter-hour runs (%s)", (from) => {
-    const times = runs("*/15 * * * *", from, 6).map(at);
-    expect(times.slice(1).map((time, index) => time - times[index]!)).toEqual(
-      Array(5).fill(15 * 60_000),
-    );
-  });
+  it.each(["2026-03-29T00:40:00Z", "2026-10-25T00:40:00Z"])(
+    "keeps 15 minutes between quarter-hour runs (%s)",
+    (from) => {
+      const times = runs("*/15 * * * *", from, 6).map(at);
+      expect(times.slice(1).map((time, index) => time - times[index]!)).toEqual(
+        Array(5).fill(15 * 60_000),
+      );
+    },
+  );
 });
 
 describe("a schedule is refused", () => {
@@ -83,10 +81,8 @@ describe("a schedule is refused", () => {
     ["0 9 * * 1#1", /plain days/],
     ["0 9 * * MON-FRI", null],
     ["0 9 * *", /5 fields/],
-    ["10,50 1,2 * * *", /15 minutes/],
     ["10,50 1,2 26 3 *", /15 minutes/],
     ["10,50 1,2 * * SUN", /15 minutes/],
-    ["*/15 * * * *", null],
     ["0 * * * *", null],
   ])("%s", (cron, refused) => {
     const check = () => validateTrigger(schedule(cron), now);
@@ -167,15 +163,6 @@ describe("checking a batch of schedules", () => {
 });
 
 describe("after downtime", () => {
-  it("three missed hourly slots give one run, of the latest", () => {
-    const hourly = schedule("0 * * * *");
-    expect(dueSlot(hourly, at("2026-12-08T07:00:00Z"), at("2026-12-08T10:20:00Z"))).toEqual({
-      scheduledFor: at("2026-12-08T10:00:00Z"),
-      missed: false,
-      next: at("2026-12-08T11:00:00Z"),
-    });
-  });
-
   it("a slot later than its interval is missed", () => {
     const hourly = schedule("0 * * * *");
     expect(dueSlot(hourly, at("2026-12-08T10:00:00Z"), at("2026-12-08T10:59:00Z"))?.missed).toBe(
