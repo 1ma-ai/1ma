@@ -373,6 +373,7 @@ export function createRoutineScheduler(host: RoutineHost) {
         await handOff(run, threadId);
         return;
       case "asking": {
+        if (run.notifiedAt !== null) return;
         const routine = data.getRoutine(store, run.routineId);
         if (routine !== null && data.noteNotified(store, run.id, now))
           await notify({ ...pushFor(routine).waiting(routine.name), threadId });

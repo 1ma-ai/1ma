@@ -457,6 +457,44 @@ describe("a run's task", () => {
     expect(t.calls.starts).toHaveLength(1);
   });
 
+  it.each([
+    { at: START, delivered: true },
+    { at: 0, delivered: false },
+  ])(
+    "skips notification queries after the first attempt at $at, even across a restart",
+    async ({ at, delivered }) => {
+      const t = setup();
+      t.clock.now = at;
+      const run = (await t.scheduler.runNow(t.routine()))!;
+      const threadId = run.threadId!;
+      t.set(threadId, row("idle"), [row("idle", { hasPendingInteraction: true })]);
+      const notify = vi.spyOn(t.host, "notify");
+      if (!delivered) notify.mockRejectedValueOnce(new Error("offline"));
+      const sql = vi.spyOn(t.db, "prepare");
+      const notificationQueries = () =>
+        sql.mock.calls.filter(([source]) =>
+          /FROM routines WHERE owner_id = \? AND id =|SET notified_at/i.test(source),
+        );
+      await t.scheduler.noteChange(threadId);
+      expect(getRun(t.store, run.id)!.notifiedAt).toBe(at);
+      expect(notificationQueries()).toHaveLength(2);
+      sql.mockClear();
+
+      await t.scheduler.noteChange(threadId);
+      const restarted = createRoutineScheduler(t.host);
+      await restarted.sweep();
+      expect(restarted.taskStateOf(run.id)).toBe("asking");
+      await restarted.noteChange(threadId);
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notificationQueries()).toEqual([]);
+
+      t.set(threadId, row("idle"));
+      await restarted.noteChange(threadId);
+      expect(getRun(t.store, run.id)!.status).toBe("succeeded");
+      expect(t.calls.done).toEqual([threadId]);
+    },
+  );
+
   it("idle with a card open on it or below it is not done", async () => {
     const t = setup();
     const run = await working(t);
