@@ -544,6 +544,20 @@ describe("retention", () => {
   });
 });
 
+it("returns a fresh empty map without preparing SQL when there are no thread IDs", () => {
+  const { db, store } = open();
+  const bot = botWith(store, "Alpha", ["thr_1"]);
+  const prepare = vi.spyOn(db, "prepare");
+  const first = store.members([]);
+  const second = store.members([]);
+  expect(first).toEqual(new Map());
+  expect(second).toEqual(new Map());
+  expect(second).not.toBe(first);
+  expect(prepare).not.toHaveBeenCalled();
+  prepare.mockRestore();
+  expect(store.members(["thr_1"]).get("thr_1")?.botId).toBe(bot.id);
+});
+
 describe("two owners in one database", () => {
   it("never meet", () => {
     const t = open();
