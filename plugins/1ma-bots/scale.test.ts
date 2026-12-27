@@ -160,12 +160,21 @@ describe("1000 bots and 50 000 conversations", () => {
     ["bots.v2.get", { botId: bot }, 21_000, 2, 0],
     // Two more read whether the bot's Telegram bot or Slack app stopped.
     ["bots.v2.instructions", { botId: bot }, HOST_INSTRUCTIONS_MAX * 1.5, 6, 0],
-    ["bots.v2.mains", { keys: Array.from({ length: 200 }, (_, i) => botId(i)) }, 12_000, 405, 4],
+    ["bots.v2.mains", { keys: Array.from({ length: 200 }, (_, i) => botId(i)) }, 12_000, 402, 1],
   ])("%s costs what its answer does", async (method, input, characters, statements, calls) => {
     const cost = await t.rpc(method, input);
     expect(cost.result.length).toBeLessThanOrEqual(characters);
     expect(cost.sql).toBeLessThanOrEqual(statements);
     expect(cost.calls).toBeLessThanOrEqual(calls);
+  });
+
+  it("only the sidebar skips the ancestor lookup for roots", async () => {
+    const { result } = await t.rpc("bots.v2.mains", { keys: [bot] });
+    expect(JSON.parse(result)).toEqual({ [bot]: threadId(500, 0) });
+    expect(t.calls).toEqual(["list"]);
+
+    await t.rpc("bots.v2.main", { botId: bot });
+    expect(t.calls).toEqual(["list", "ancestors"]);
   });
 
   it("an agent gets its whole instructions, and the rest of the bots by name", async () => {
