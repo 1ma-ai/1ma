@@ -2040,8 +2040,86 @@ describe("a bot's archive", () => {
         total: number;
       };
     const archivedAt = (id: string) => t.threads.get(id)?.archivedAt ?? null;
-    return { ...t, bot, tool, listed, archivedAt };
+    const storeOf = (owner = INSTALLATION_OWNER, now = START) =>
+      new BotStore(
+        t.bb.storage.database(),
+        () => now,
+        owner,
+        () => {},
+      );
+    return { ...t, bot, tool, listed, archivedAt, storeOf };
   }
+
+  it("reads completion only for the newest archive page, together for multiple rows", async () => {
+    const t = await botTask();
+    const store = t.storeOf();
+    const ids: string[] = [];
+    const point = vi.spyOn(BotStore.prototype, "completedAt");
+    const batch = vi.spyOn(BotStore.prototype, "members");
+    const check = async (total: number) => {
+      while (ids.length < total) {
+        const id = "thr_archive_" + ids.length;
+        store.bind(id, t.bot.id, { startedFromBot: false, place: "last" });
+        if (ids.length === 0) store.complete(id);
+        const updatedAt = START + ids.length;
+        t.threads.set(
+          id,
+          makeThreadResponse({ id, updatedAt, archivedAt: START, visibility: "hidden" }),
+        );
+        ids.unshift(id);
+      }
+      point.mockClear();
+      batch.mockClear();
+      const page = ids.slice(0, 20);
+      expect(await t.listed(true)).toMatchObject({
+        total,
+        threads: page.map((threadId) => ({ threadId, done: threadId === "thr_archive_0" })),
+      });
+      expect(point.mock.calls).toEqual(total === 1 ? [[ids[0]]] : []);
+      expect(batch.mock.calls).toEqual(total > 1 ? [[page]] : []);
+    };
+    try {
+      await check(0);
+      await check(1);
+      await check(20);
+      await check(21);
+    } finally {
+      point.mockRestore();
+      batch.mockRestore();
+    }
+  });
+
+  it("reads the owner's current marks together after the thread list returns", async () => {
+    const t = await botTask();
+    const store = t.storeOf(INSTALLATION_OWNER, 0);
+    const foreign = t.storeOf("other");
+    const next = await t.create("Editor");
+    store.complete("thr_old");
+    t.bbCalls.after = async (call) => {
+      if (call !== "list") return;
+      store.complete("thr_here");
+      store.unbind("thr_old");
+      foreign.bind("thr_old", foreign.create({ name: "Other" }).id, {
+        startedFromBot: false,
+        place: "last",
+      });
+      foreign.complete("thr_old");
+      store.bind("thr_pinned", next.id, { startedFromBot: false, place: "last" });
+      store.complete("thr_pinned");
+    };
+    const batch = vi.spyOn(BotStore.prototype, "members");
+    try {
+      const { threads } = await t.listed();
+      expect(threads).toMatchObject([
+        { threadId: "thr_here", done: true },
+        { threadId: "thr_old", done: false },
+        { threadId: "thr_pinned", done: true },
+      ]);
+      expect(batch).toHaveBeenCalledTimes(1);
+    } finally {
+      batch.mockRestore();
+    }
+  });
 
   it("lists its own threads, archives a finished one with what is under it and brings it all back", async () => {
     const t = await botTask();

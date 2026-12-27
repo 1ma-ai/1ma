@@ -1169,12 +1169,17 @@ export default function botsPlugin(
       const rows = [
         ...(await rowsOf(store.threadIdsOf(botId), { archived, includeHidden: true })).values(),
       ].toSorted((a, b) => b.updatedAt - a.updatedAt);
+      const page = rows.slice(0, FOUND_MAX);
+      const members = page.length > 1 ? store.members(page.map((row) => row.id)) : null;
       return JSON.stringify({
-        threads: rows.slice(0, FOUND_MAX).map((row) => ({
+        threads: page.map((row) => ({
           threadId: row.id,
           title: row.title ?? row.titleFallback,
           status: row.status,
-          done: store.completedAt(row.id) !== null,
+          done:
+            members === null
+              ? store.completedAt(row.id) !== null
+              : (members.get(row.id)?.completed ?? false),
           updatedAt: isoOf(row.updatedAt),
           ...(row.archivedAt === null
             ? {}
