@@ -613,6 +613,41 @@ describe("two owners in one database", () => {
 describe("the order of a bot's conversations", () => {
   const ids = ["thr_1", "thr_2", "thr_3", "thr_4", "thr_5"];
 
+  it("reads only the owner's order revision when checking a cursor after a move", () => {
+    const { db, store, storeOf } = open();
+    const bot = botWith(store, "Alpha", ids);
+    const page = { from: "first", limit: 1 } as const;
+    const { next } = store.threads(bot.id, { ...page, after: null });
+    store.moveThreads(bot.id, ["thr_2"], { threadId: "thr_1", placement: "before" });
+
+    const rows: unknown[] = [];
+    const prepare = db.prepare.bind(db);
+    db.prepare = ((sql: string) => {
+      const statement = prepare(sql);
+      const get = statement.get.bind(statement);
+      statement.get = (...args) => {
+        const row = get(...args);
+        rows.push(row);
+        return row;
+      };
+      return statement;
+    }) as typeof db.prepare;
+
+    const order = store.orderRevision(bot.id);
+    expect(order).toBeGreaterThan(next!.order);
+    expect(() => store.threads(bot.id, { ...page, after: next })).toThrow(
+      expect.objectContaining({ code: "conflict" }),
+    );
+    expect(storeOf("other").orderRevision(bot.id)).toBe(0);
+    expect(store.orderRevision("missing")).toBe(0);
+    expect(rows).toStrictEqual([
+      { order_revision: order },
+      { order_revision: order },
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("moves and joins without renumbering the others", () => {
     const t = open();
     const bot = botWith(t.store, "Alpha", ids);
