@@ -977,6 +977,7 @@ export class BotStore {
   }
 
   members(threadIds: readonly string[]): Map<string, BotMember> {
+    if (threadIds.length === 0) return new Map();
     const rows = this.db
       .prepare<[string, string], ThreadRow>(
         "SELECT * FROM bot_threads WHERE owner_id = ? AND thread_id IN (SELECT value FROM json_each(?))",
