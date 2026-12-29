@@ -1,5 +1,6 @@
 {
   "repository": "https://github.com/get-bb/bb.git",
-  "tag": "desktop-v0.52.0",
-  "commit": "d7a3c5d715c00f32decdbaf309e9b74e1ae89de7"
+  "tag": "desktop-v0.52.1",
+  "commit": "8b6398322aae9072ed6bb0588a75f37e46856880",
+  "seriesBase": "d7a3c5d715c00f32decdbaf309e9b74e1ae89de7"
 }
